@@ -180,15 +180,27 @@ def write_secure_config(path: Path | None = None, *, force: bool = False) -> Pat
     p = path or CONFIG_PATH
     p.parent.mkdir(parents=True, exist_ok=True)
     if p.exists() and not force:
-        # Merge: ensure every SECURE_DEFAULTS key exists
+        # Merge: ensure every SECURE_DEFAULTS key exists without clobbering
+        # personal values. New faillock keys follow this machine's lockout.
         present: set[str] = set()
+        file_vals: dict[str, str] = {}
         for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
             stripped = line.strip()
             if stripped and not stripped.startswith("#") and "=" in stripped:
-                present.add(stripped.split("=", 1)[0].strip())
+                k, v = stripped.split("=", 1)
+                k, v = k.strip(), v.strip()
+                present.add(k)
+                file_vals[k] = v
+        lockout = file_vals.get("LOCKOUT_SECONDS", str(SECURE_DEFAULTS["LOCKOUT_SECONDS"]))
+        max_fail = file_vals.get("MAX_FAILURES", str(SECURE_DEFAULTS["MAX_FAILURES"]))
+        derived = {
+            "FAILLOCK_DENY": max_fail,
+            "FAILLOCK_FAIL_INTERVAL": lockout,
+            "FAILLOCK_UNLOCK_TIME": lockout,
+        }
         for k, v in SECURE_DEFAULTS.items():
             if k not in present:
-                write_config_value(k, str(v), p)
+                write_config_value(k, str(derived.get(k, v)), p)
         return p
     lines = [
         "# /etc/security/pinauth/config — pinauth secure defaults",
