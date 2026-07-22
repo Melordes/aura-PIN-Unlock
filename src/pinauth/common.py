@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import stat
 import tempfile
 import time
 from contextlib import contextmanager
@@ -479,12 +480,18 @@ def fail_path(user: str) -> Path:
 
 @contextmanager
 def _named_user_lock(user: str, purpose: str):
-    FAIL_DIR.mkdir(parents=True, exist_ok=True)
-    FAIL_DIR.chmod(0o700)
+    _ensure_private_directory(FAIL_DIR)
     lock_path = FAIL_DIR / f".{safe_user_component(user)}.{purpose}.lock"
     fd = os.open(lock_path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
         os.fchmod(fd, 0o600)
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or (os.geteuid() == 0 and info.st_uid != 0)
+        ):
+            raise PermissionError(f"unsafe lock file: {lock_path}")
         fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
@@ -509,20 +516,34 @@ def write_pin_record(user: str, record: str) -> None:
 def _read_fail(user: str) -> tuple[int, float, int]:
     """Return (fail_count, last_ts, lockout_events)."""
     p = fail_path(user)
-    if not p.exists():
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
         return 0, 0.0, 0
     try:
-        parts = p.read_text(encoding="utf-8").strip().split(":")
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or (os.geteuid() == 0 and info.st_uid != 0)
+        ):
+            raise PermissionError(f"unsafe failure file: {p}")
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            fd = -1
+            parts = stream.read(256).strip().split(":")
         count = int(parts[0])
         ts = float(parts[1]) if len(parts) > 1 else 0.0
         events = int(parts[2]) if len(parts) > 2 else 0
         return count, ts, events
-    except Exception:
+    except (ValueError, UnicodeError):
         return 0, 0.0, 0
+    finally:
+        if fd >= 0:
+            os.close(fd)
 
 
 def _write_fail(user: str, count: int, ts: float, events: int) -> None:
-    FAIL_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_private_directory(FAIL_DIR)
     p = fail_path(user)
     _atomic_write(p, f"{count}:{ts}:{events}\n", 0o600)
     try:
@@ -582,20 +603,31 @@ def clear_failures(user: str) -> None:
         _clear_failures_unlocked(user)
 
 
-def ensure_store_dirs() -> None:
-    USERS_DIR.mkdir(parents=True, exist_ok=True)
-    FAIL_DIR.mkdir(parents=True, exist_ok=True)
+def _ensure_private_directory(path: Path) -> None:
     try:
-        USERS_DIR.chmod(0o700)
-        FAIL_DIR.chmod(0o700)
-        PREFIX_CONFIG.mkdir(parents=True, exist_ok=True)
-        # users dir parent should not be world-writable
-        try:
-            PREFIX_CONFIG.chmod(0o755)
-        except OSError:
-            pass
-    except OSError:
-        pass
+        info = path.lstat()
+    except FileNotFoundError:
+        path.mkdir(parents=True, mode=0o700)
+        info = path.lstat()
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or stat.S_ISLNK(info.st_mode)
+        or (os.geteuid() == 0 and info.st_uid != 0)
+    ):
+        raise PermissionError(f"unsafe private directory: {path}")
+    path.chmod(0o700)
+
+
+def ensure_store_dirs() -> None:
+    PREFIX_CONFIG.mkdir(parents=True, exist_ok=True)
+    prefix_info = PREFIX_CONFIG.lstat()
+    if not stat.S_ISDIR(prefix_info.st_mode) or stat.S_ISLNK(prefix_info.st_mode):
+        raise PermissionError(f"unsafe config directory: {PREFIX_CONFIG}")
+    if os.geteuid() == 0 and prefix_info.st_uid != 0:
+        raise PermissionError(f"config directory is not root-owned: {PREFIX_CONFIG}")
+    PREFIX_CONFIG.chmod(0o755)
+    _ensure_private_directory(USERS_DIR)
+    _ensure_private_directory(FAIL_DIR)
 
 
 def check_store_permissions() -> list[str]:
@@ -609,6 +641,19 @@ def check_store_permissions() -> list[str]:
         mode = FAIL_DIR.stat().st_mode & 0o777
         if mode & 0o077:
             issues.append(f"{FAIL_DIR} mode {oct(mode)} is group/world accessible (want 0700)")
+        for p in FAIL_DIR.iterdir():
+            try:
+                info = p.lstat()
+            except OSError:
+                continue
+            if not stat.S_ISREG(info.st_mode):
+                issues.append(f"{p} is not a regular file")
+                continue
+            file_mode = stat.S_IMODE(info.st_mode)
+            if file_mode != 0o600:
+                issues.append(f"{p} mode {oct(file_mode)} (want 0600)")
+            if info.st_uid != 0 and os.geteuid() == 0:
+                issues.append(f"{p} not owned by root")
     for p in USERS_DIR.glob("*") if USERS_DIR.is_dir() else []:
         if not p.is_file():
             continue

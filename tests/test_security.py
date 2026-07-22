@@ -175,6 +175,8 @@ class PrivilegedHelperTests(unittest.TestCase):
                 "-D_GNU_SOURCE",
                 "-DPINAUTH_TESTING",
                 f'-DPINAUTH_VERIFY="{cls.probe}"',
+                f'-DPINAUTH_PACKAGE_INIT="{cls.probe}"',
+                f'-DPINAUTH_PACKAGE_COMMON="{cls.probe}"',
                 str(ROOT / "src" / "helper" / "pinauth_verify_helper.c"),
                 "-o",
                 str(cls.helper),

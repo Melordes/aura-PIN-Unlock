@@ -11,12 +11,14 @@
 
 #include <errno.h>
 #include <grp.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <pwd.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #include <sys/syscall.h>
 #include <sys/types.h>
 #include <unistd.h>
@@ -29,21 +31,31 @@
 #define PINAUTH_PYTHON "/usr/bin/python3"
 #endif
 
+#ifndef PINAUTH_PACKAGE_INIT
+#define PINAUTH_PACKAGE_INIT "/usr/lib/pinauth/pinauth/__init__.py"
+#endif
+
+#ifndef PINAUTH_PACKAGE_COMMON
+#define PINAUTH_PACKAGE_COMMON "/usr/lib/pinauth/pinauth/common.py"
+#endif
+
 #define MAX_USER_BYTES 255
+#define VERIFIER_FD 3
 
 static void close_extra_fds(void)
 {
 #ifdef SYS_close_range
-    if (syscall(SYS_close_range, 3U, ~0U, 0U) == 0)
-        return;
-    if (errno != ENOSYS && errno != EINVAL)
+    if (syscall(SYS_close_range, VERIFIER_FD + 1U, ~0U, 0U) == 0)
         return;
 #endif
 
-    long max_fd = sysconf(_SC_OPEN_MAX);
-    if (max_fd < 0 || max_fd > 1048576)
-        max_fd = 65536;
-    for (int fd = 3; fd < max_fd; fd++)
+    struct rlimit limit;
+    rlim_t max_fd = 65536;
+    if (getrlimit(RLIMIT_NOFILE, &limit) == 0)
+        max_fd = limit.rlim_cur;
+    if (max_fd == RLIM_INFINITY || max_fd > INT_MAX)
+        max_fd = INT_MAX;
+    for (int fd = VERIFIER_FD + 1; (rlim_t)fd < max_fd; fd++)
         close(fd);
 }
 
@@ -79,17 +91,81 @@ static int validate_target_user(const char *user, uid_t caller_uid)
     return 0;
 }
 
-static int verify_program_is_safe(void)
+static int safe_file_info(const struct stat *info)
 {
-    struct stat info;
-    if (lstat(PINAUTH_VERIFY, &info) != 0 || !S_ISREG(info.st_mode) ||
-        S_ISLNK(info.st_mode) || (info.st_mode & 0022) != 0)
+    if (!S_ISREG(info->st_mode) || (info->st_mode & 0022) != 0)
         return -1;
 #ifndef PINAUTH_TESTING
-    if (info.st_uid != 0)
+    if (info->st_uid != 0)
         return -1;
 #endif
     return 0;
+}
+
+static int open_root_owned_file(const char *path)
+{
+#ifdef PINAUTH_TESTING
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+    if (fd < 0)
+        return -1;
+    struct stat info;
+    if (fstat(fd, &info) != 0 || safe_file_info(&info) != 0) {
+        close(fd);
+        return -1;
+    }
+    return fd;
+#else
+    if (path == NULL || path[0] != '/' || strlen(path) >= PATH_MAX)
+        return -1;
+
+    char copy[PATH_MAX];
+    memcpy(copy, path + 1, strlen(path));
+    copy[strlen(path) - 1] = '\0';
+
+    int parent = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    if (parent < 0)
+        return -1;
+
+    struct stat info;
+    if (fstat(parent, &info) != 0 || !S_ISDIR(info.st_mode) ||
+        info.st_uid != 0 || (info.st_mode & 0022) != 0) {
+        close(parent);
+        return -1;
+    }
+
+    char *save = NULL;
+    char *part = strtok_r(copy, "/", &save);
+    while (part != NULL) {
+        char *next = strtok_r(NULL, "/", &save);
+        if (next == NULL) {
+            int fd = openat(parent, part, O_RDONLY | O_NOFOLLOW);
+            close(parent);
+            if (fd < 0)
+                return -1;
+            if (fstat(fd, &info) != 0 || safe_file_info(&info) != 0) {
+                close(fd);
+                return -1;
+            }
+            return fd;
+        }
+
+        int child = openat(parent, part,
+                           O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(parent);
+        if (child < 0)
+            return -1;
+        if (fstat(child, &info) != 0 || !S_ISDIR(info.st_mode) ||
+            info.st_uid != 0 || (info.st_mode & 0022) != 0) {
+            close(child);
+            return -1;
+        }
+        parent = child;
+        part = next;
+    }
+
+    close(parent);
+    return -1;
+#endif
 }
 
 int main(void)
@@ -106,9 +182,32 @@ int main(void)
 
     if (clearenv() != 0)
         return 126;
-    if (validate_target_user(user, caller_uid) != 0 ||
-        verify_program_is_safe() != 0)
+    if (validate_target_user(user, caller_uid) != 0)
         return 126;
+
+    int verifier_fd = open_root_owned_file(PINAUTH_VERIFY);
+    int init_fd = open_root_owned_file(PINAUTH_PACKAGE_INIT);
+    int common_fd = open_root_owned_file(PINAUTH_PACKAGE_COMMON);
+    if (verifier_fd < 0 || init_fd < 0 || common_fd < 0) {
+        if (verifier_fd >= 0)
+            close(verifier_fd);
+        if (init_fd >= 0)
+            close(init_fd);
+        if (common_fd >= 0)
+            close(common_fd);
+        return 126;
+    }
+    close(init_fd);
+    close(common_fd);
+
+    if (verifier_fd != VERIFIER_FD) {
+        if (dup2(verifier_fd, VERIFIER_FD) < 0) {
+            close(verifier_fd);
+            return 126;
+        }
+        close(verifier_fd);
+    }
+
     if (setenv("PAM_USER", user, 1) != 0 ||
         setenv("PATH", "/usr/bin:/bin", 1) != 0 ||
         setenv("LANG", "C.UTF-8", 1) != 0 ||
@@ -127,7 +226,7 @@ int main(void)
         return 126;
     close_extra_fds();
 
-    execl(PINAUTH_PYTHON, "python3", "-I", "-s", PINAUTH_VERIFY,
+    execl(PINAUTH_PYTHON, "python3", "-I", "-s", "/proc/self/fd/3",
           (char *)NULL);
     return 127;
 }

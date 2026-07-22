@@ -51,6 +51,8 @@ build/pam_pinauth.so: src/pam/pam_pinauth.c
 build/pinauth-verify-helper: src/helper/pinauth_verify_helper.c
 	mkdir -p build
 	$(CC) $(HELPER_CFLAGS) -DPINAUTH_VERIFY=\"$(LIBDIR_ABS)/pinauth/verify\" \
+		-DPINAUTH_PACKAGE_INIT=\"$(LIBDIR_ABS)/pinauth/pinauth/__init__.py\" \
+		-DPINAUTH_PACKAGE_COMMON=\"$(LIBDIR_ABS)/pinauth/pinauth/common.py\" \
 		$< -o $@ $(HELPER_LDFLAGS)
 
 clean:
@@ -60,22 +62,35 @@ clean:
 install: all
 	@echo ">>> Installing pinauth $(VERSION) → $(DESTDIR)$(PREFIX)"
 	# Directories
-	install -d $(DESTDIR)$(BINDIR)
-	install -d $(DESTDIR)$(LIBDIR)/pinauth/pinauth
-	install -d $(DESTDIR)$(LIBDIR)/pinauth/pinauth_gui
-	install -d $(DESTDIR)$(SECURITYDIR)
-	install -d $(DESTDIR)$(SHAREDIR)/pam.d
-	install -d $(DESTDIR)$(SHAREDIR)/plasma-lockscreen
-	install -d $(DESTDIR)$(SHAREDIR)/sddm-theme/pinauth
-	install -d $(DESTDIR)$(DOCDIR)
-	install -d $(DESTDIR)$(APPSDIR)
-	install -d $(DESTDIR)$(ICONDIR)
-	install -d $(DESTDIR)$(POLKITDIR)
-	install -d $(DESTDIR)$(SYSCONFDIR)/users
-	install -d $(DESTDIR)$(SYSCONFDIR)/backups
-	install -d $(DESTDIR)$(STATEDIR)/faillock
+	install -d -m 755 $(DESTDIR)$(BINDIR)
+	install -d -m 755 $(DESTDIR)$(LIBDIR)/pinauth/pinauth
+	install -d -m 755 $(DESTDIR)$(LIBDIR)/pinauth/pinauth_gui
+	install -d -m 755 $(DESTDIR)$(SECURITYDIR)
+	install -d -m 755 $(DESTDIR)$(SHAREDIR)/pam.d
+	install -d -m 755 $(DESTDIR)$(SHAREDIR)/plasma-lockscreen
+	install -d -m 755 $(DESTDIR)$(SHAREDIR)/sddm-theme/pinauth
+	install -d -m 755 $(DESTDIR)$(DOCDIR)
+	install -d -m 755 $(DESTDIR)$(APPSDIR)
+	install -d -m 755 $(DESTDIR)$(ICONDIR)
+	install -d -m 755 $(DESTDIR)$(POLKITDIR)
+	install -d -m 700 $(DESTDIR)$(SYSCONFDIR)/users
+	install -d -m 700 $(DESTDIR)$(SYSCONFDIR)/backups
+	install -d -m 700 $(DESTDIR)$(STATEDIR)/faillock
+
+	# A real system install must secure existing directories before writing code.
+	if [ -z "$(DESTDIR)" ]; then \
+		for d in "$(LIBDIR_ABS)/pinauth" "$(LIBDIR_ABS)/pinauth/pinauth" \
+			"$(SYSCONFDIR)/users" "$(SYSCONFDIR)/backups" "$(STATEDIR)/faillock"; do \
+			test -d "$$d" && test ! -L "$$d" || exit 1; \
+		done; \
+		chown root:root "$(LIBDIR_ABS)/pinauth" "$(LIBDIR_ABS)/pinauth/pinauth" \
+			"$(SYSCONFDIR)/users" "$(SYSCONFDIR)/backups" "$(STATEDIR)/faillock"; \
+		chmod 755 "$(LIBDIR_ABS)/pinauth" "$(LIBDIR_ABS)/pinauth/pinauth"; \
+		chmod 700 "$(SYSCONFDIR)/users" "$(SYSCONFDIR)/backups" "$(STATEDIR)/faillock"; \
+	fi
 
 	# Core Python (CLI)
+	rm -rf $(DESTDIR)$(LIBDIR)/pinauth/pinauth/__pycache__
 	install -m 644 src/pinauth/__init__.py $(DESTDIR)$(LIBDIR)/pinauth/pinauth/
 	install -m 644 src/pinauth/common.py   $(DESTDIR)$(LIBDIR)/pinauth/pinauth/
 	install -m 644 src/pinauth/cli.py      $(DESTDIR)$(LIBDIR)/pinauth/pinauth/
@@ -97,6 +112,16 @@ install: all
 	install -m 755 build/pam_pinauth.so $(DESTDIR)$(SECURITYDIR)/pam_pinauth.so
 	install -m 755 scripts/pinauth-lock-on-login.sh \
 		$(DESTDIR)$(LIBDIR)/pinauth/pinauth-lock-on-login.sh
+	if [ -z "$(DESTDIR)" ]; then \
+		chown root:root "$(LIBDIR_ABS)/pinauth/verify" \
+			"$(LIBDIR_ABS)/pinauth/verify-helper" \
+			"$(LIBDIR_ABS)/pinauth/pinauth/__init__.py" \
+			"$(LIBDIR_ABS)/pinauth/pinauth/common.py"; \
+		chmod 755 "$(LIBDIR_ABS)/pinauth/verify"; \
+		chmod 4755 "$(LIBDIR_ABS)/pinauth/verify-helper"; \
+		chmod 644 "$(LIBDIR_ABS)/pinauth/pinauth/__init__.py" \
+			"$(LIBDIR_ABS)/pinauth/pinauth/common.py"; \
+	fi
 
 	# CLI launcher
 	printf '%s\n' \
@@ -145,10 +170,10 @@ install: all
 	install -m 644 README.md LICENSE docs/SECURITY.md docs/PACKAGING.md docs/DESKTOP.md \
 		$(DESTDIR)$(DOCDIR)/
 
-	# Secure directory modes (when installing for real, not just staging)
-	chmod 700 $(DESTDIR)$(SYSCONFDIR)/users 2>/dev/null || true
-	chmod 700 $(DESTDIR)$(SYSCONFDIR)/backups 2>/dev/null || true
-	chmod 700 $(DESTDIR)$(STATEDIR)/faillock 2>/dev/null || true
+	# Secure directory modes.
+	chmod 700 $(DESTDIR)$(SYSCONFDIR)/users
+	chmod 700 $(DESTDIR)$(SYSCONFDIR)/backups
+	chmod 700 $(DESTDIR)$(STATEDIR)/faillock
 
 	@echo ">>> Install complete."
 	@echo "    pinauth      → $(DESTDIR)$(BINDIR)/pinauth"
@@ -199,6 +224,8 @@ install-check: all
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/pinauth_gui/app.py"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/pinauth_gui/wizard.py"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/pinauth_gui/first_run.py"
+	test -z "$$(PINAUTH_PRIVILEGED_HELPER=1 \
+		python3 -I -s "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/verify" </dev/null 2>&1 || true)"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/share/applications/pinauth-gui.desktop"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/share/icons/hicolor/scalable/apps/pinauth.svg"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/share/polkit-1/actions/org.pinauth.policy"

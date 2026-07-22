@@ -8,14 +8,18 @@ import stat
 import sys
 from pathlib import Path
 
-_SRC = Path(__file__).resolve().parents[1]
-if str(_SRC) not in sys.path:
-    sys.path.insert(0, str(_SRC))
+_SCRIPT_DIR = Path(__file__).resolve().parent
+for _candidate in (_SCRIPT_DIR, _SCRIPT_DIR.parent):
+    if (_candidate / "pinauth" / "common.py").is_file():
+        if str(_candidate) not in sys.path:
+            sys.path.insert(0, str(_candidate))
+        break
 
 from pinauth.common import (  # noqa: E402
     USERS_DIR,
     authentication_lock,
     clear_failures,
+    ensure_store_dirs,
     is_locked,
     load_config,
     record_failure,
@@ -70,6 +74,11 @@ def main() -> int:
     if user == "root" and int(cfg.get("DENY_ROOT", 1)):
         return fail("root denied", 1)
 
+    try:
+        ensure_store_dirs()
+    except OSError:
+        return fail("unsafe store directories", 1)
+
     user_file = USERS_DIR / user
     try:
         file_stat = user_file.lstat()
@@ -112,6 +121,16 @@ def main() -> int:
 
         try:
             fd = os.open(user_file, os.O_RDONLY | os.O_NOFOLLOW)
+            opened_stat = os.fstat(fd)
+            if (
+                opened_stat.st_dev != file_stat.st_dev
+                or opened_stat.st_ino != file_stat.st_ino
+                or not stat.S_ISREG(opened_stat.st_mode)
+                or opened_stat.st_uid != 0
+                or stat.S_IMODE(opened_stat.st_mode) != 0o600
+            ):
+                os.close(fd)
+                return fail("enrollment file changed", 1)
             with os.fdopen(fd, "r", encoding="utf-8") as stream:
                 record = stream.read(MAX_RECORD_BYTES + 1).strip()
             if len(record.encode("utf-8")) > MAX_RECORD_BYTES:
