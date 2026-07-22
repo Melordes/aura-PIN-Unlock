@@ -19,7 +19,8 @@ Use a short PIN to unlock the session / greeter, while keeping a strong password
 
 - Stores a **salted, iterated hash** of the PIN (default: Argon2id; PBKDF2-SHA256 supported)
 - Rate-limits failures (**lockout**)
-- Hooks **login / screen lock** PAM stacks only by default
+- Hooks **login / screen lock / wake-from-sleep** PAM stacks only by default
+- Keeps PIN hashes and lockout files root-only while supporting Plasma wake unlock
 - **Never** installs into `sudo` / `su` / polkit by default
 
 ### What pinauth *does not* do (by design)
@@ -33,7 +34,7 @@ Use a short PIN to unlock the session / greeter, while keeping a strong password
 
 | Package | Purpose |
 |---------|---------|
-| `pinauth` | Core: CLI, verifier, PAM module, config, PAM *profiles* |
+| `pinauth` | Core: CLI, privileged verifier helper, PAM module, config, PAM *profiles* |
 | `pinauth-plasma` *(optional)* | Plasma lock-screen PIN UI (numpad + dots) |
 | `pinauth-sddm` *(optional)* | SDDM theme snippets / hooks *(planned)* |
 
@@ -57,6 +58,9 @@ sudo pinauth enable --target plasma   # plasmalogin + kde lock
 # 4) Check health + security advice
 sudo pinauth doctor -u "$USER"
 ```
+
+After setup, lock once with Meta+L and confirm that both your PIN and account
+password work before testing suspend and resume.
 
 Disable cleanly:
 
@@ -91,6 +95,27 @@ sudo pinauth enable --target sddm
 ```
 
 See [`docs/DESKTOP.md`](docs/DESKTOP.md).
+
+## Upgrading an existing installation
+
+Older development versions may accept the PIN at login but fail after sleep
+because Plasma runs its screen locker as the logged-in user. Current versions
+install a small root-owned `verify-helper` so the locker can verify the PIN
+without exposing root-only hashes or lockout files.
+
+```bash
+git pull
+make
+sudo make install
+sudo /usr/bin/pinauth config set ALLOW_PASSWORD_FALLBACK=1
+sudo /usr/bin/pinauth enable --target plasma
+sudo /usr/bin/pinauth doctor -u "$USER"
+```
+
+Test with Meta+L before suspending. Remove legacy `/usr/local` files only after
+the new installation works. See the
+[`/usr/local` migration steps](docs/INSTALL.md#old-prototype-under-usrlocal)
+for the safe cleanup sequence.
 
 ## Configuration
 
@@ -143,7 +168,13 @@ sudo pinauth doctor -u "$USER"
 │ (sddm, plasma,…) │     │ auth sufficient     │
 └──────────────────┘     │   pam_pinauth.so    │
                          └──────────┬──────────┘
-                                    │
+                                    │ PIN via pipe
+                         ┌──────────▼──────────┐
+                         │ verify-helper       │
+                         │  • clean environment│
+                         │  • fixed verifier   │
+                         └──────────┬──────────┘
+                                    │ root-only access
                          ┌──────────▼──────────┐
                          │ pinauth-verify      │
                          │  • lockout          │
@@ -160,6 +191,7 @@ sudo pinauth doctor -u "$USER"
 |-----------|--------|
 | Core hash + CLI + verify | Implemented (this tree) |
 | PAM module | Implemented |
+| Plasma wake unlock helper | Implemented |
 | `harden` / `enable` / `disable` / `doctor` | Implemented |
 | Weak PIN + PIN≠password + rehash-on-login | Implemented |
 | Progressive lockout + faillock sync | Implemented |
