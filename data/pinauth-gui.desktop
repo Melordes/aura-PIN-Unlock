@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Aura PIN Unlock
+GenericName=Screen PIN unlock
+Comment=Unlock your screen with a short PIN — simple and private
+Exec=pinauth-gui
+Icon=pinauth
+Terminal=false
+Categories=Settings;Security;System;
+Keywords=PIN;password;lock;login;security;Aura;Aurora;
+StartupNotify=true
+StartupWMClass=pinauth

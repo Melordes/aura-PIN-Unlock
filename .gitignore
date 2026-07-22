@@ -1,0 +1,9 @@
+build/
+*.o
+*.so
+__pycache__/
+*.pyc
+.venv/
+dist/
+*.tar.gz
+src/pinauth/pinauth.py

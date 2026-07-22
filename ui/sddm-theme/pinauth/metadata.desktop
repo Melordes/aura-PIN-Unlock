@@ -1,0 +1,16 @@
+[SddmGreeterTheme]
+Name=pinauth
+Description=PIN keypad greeter for pinauth (local PIN unlock)
+Author=pinauth
+Copyright=(c) pinauth authors; based on KDE Breeze SDDM theme
+License=GPL-2.0-or-later
+Type=sddm-theme
+Version=0.2.0
+Website=https://github.com/example/pinauth
+Screenshot=preview.png
+MainScript=Main.qml
+ConfigFile=theme.conf
+Email=
+Theme-Id=pinauth
+Theme-API=2.0
+QtVersion=6

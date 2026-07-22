@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Thin wrapper used only if /usr/bin/pinauth is missing during development.
+# Prefer: pkexec /usr/bin/pinauth …
+set -euo pipefail
+if [[ -x /usr/bin/pinauth ]]; then
+  exec /usr/bin/pinauth "$@"
+fi
+# Dev fallback
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export PYTHONPATH="${ROOT}/src${PYTHONPATH:+:$PYTHONPATH}"
+exec python3 -c "
+import sys
+sys.path.insert(0, '${ROOT}/src')
+from pinauth.cli import main
+sys.argv = ['pinauth'] + sys.argv[1:]
+raise SystemExit(main())
+" "$@"

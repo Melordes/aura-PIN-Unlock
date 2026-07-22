@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Launch pinauth Control Center (desktop GUI)
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+export PYTHONPATH="${ROOT}/src${PYTHONPATH:+:$PYTHONPATH}"
+
+# Prefer system install if present
+if [[ -d /usr/lib/pinauth/pinauth_gui ]]; then
+  export PYTHONPATH="/usr/lib/pinauth${PYTHONPATH:+:$PYTHONPATH}"
+fi
+
+exec python3 -m pinauth_gui.app "$@"

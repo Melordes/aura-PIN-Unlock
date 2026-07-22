@@ -1,0 +1,2 @@
+# Reference only — use: sudo pinauth enable --target sddm
+auth        sufficient    pam_pinauth.so

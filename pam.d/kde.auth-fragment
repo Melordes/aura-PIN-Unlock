@@ -1,0 +1,2 @@
+# Reference only — use: sudo pinauth enable --target plasma
+auth        sufficient    pam_pinauth.so

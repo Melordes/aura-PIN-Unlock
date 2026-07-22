@@ -1,0 +1,41 @@
+# Maintainer: pinauth authors
+pkgbase=pinauth
+pkgname=(pinauth)
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Aura PIN Unlock — local screen PIN for Linux desktops (login/lock) with a simple GUI'
+arch=(x86_64)
+url='https://github.com/example/pinauth'
+license=(GPL-2.0-or-later)
+depends=(
+  pam
+  python
+  python-argon2-cffi
+  python-pyqt6
+  polkit
+  # org.pinauth.policy is installed for GUI admin actions
+)
+optdepends=(
+  'plasma-workspace: on-screen number pad on lock screen'
+  'sddm: optional greeter number pad theme'
+  'cryptsetup: disk encryption checks in doctor'
+)
+makedepends=(gcc make)
+backup=(
+  'etc/security/pinauth/config'
+)
+source=("$pkgbase-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cd "$pkgbase-$pkgver"
+  make PREFIX=/usr
+}
+
+package() {
+  cd "$pkgbase-$pkgver"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+}
+
+# post_install message is for a .install file if split later:
+# echo "Open PIN Unlock and press Turn PIN unlock ON — install does not enable PIN."

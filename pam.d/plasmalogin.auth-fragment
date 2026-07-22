@@ -1,0 +1,3 @@
+# Reference only — use: sudo pinauth enable --target plasma
+# Insert after pam_faillock preauth when present.
+auth        sufficient    pam_pinauth.so

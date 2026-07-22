@@ -1,0 +1,4 @@
+# Local types for pinauth lockscreen overlay (same directory)
+PinAuthUiSettings 1.0 PinAuthUiSettings.qml
+PinLockPanel 1.0 PinLockPanel.qml
+PinNumpad 1.0 PinNumpad.qml
