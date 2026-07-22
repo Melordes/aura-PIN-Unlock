@@ -76,12 +76,13 @@ Item {
         enabled: !panel.lockedOut
         echoMode: TextInput.NoEcho
         inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
-        text: PasswordSync.password
+        text: (PasswordSync && PasswordSync.password !== undefined && PasswordSync.password !== null)
+              ? PasswordSync.password
+              : ""
 
         onAccepted: {
-            if (panel.lockScreenUiVisible) {
-                panel.startLogin();
-            }
+            // Always try unlock; after display-sleep the visible flag can race
+            panel.startLogin();
         }
 
         onTextChanged: {
@@ -97,7 +98,7 @@ Item {
             target: root
             function onClearPassword() {
                 panel.clearPin();
-                passwordBox.text = Qt.binding(() => PasswordSync.password);
+                passwordBox.text = Qt.binding(() => (PasswordSync && PasswordSync.password) ? PasswordSync.password : "");
             }
         }
     }

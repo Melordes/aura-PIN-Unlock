@@ -129,7 +129,10 @@ def plasma_install(
     lock_dst = dest / "contents" / "lockscreen"
     lock_dst.mkdir(parents=True, exist_ok=True)
 
+    # Overlay pinauth files. qmldir MUST register singleton PasswordSync or the
+    # greeter breaks PAM conversation (undefined password → unlock does nothing).
     for name in (
+        "PasswordSync.qml",
         "PinLockPanel.qml",
         "PinNumpad.qml",
         "LockScreenUi.qml",
@@ -139,6 +142,11 @@ def plasma_install(
         src = src_ui / name
         if src.is_file():
             shutil.copy2(src, lock_dst / name)
+        elif name == "PasswordSync.qml":
+            # Fall back to stock Plasma copy if not bundled
+            stock = SYS_SHELL / "contents" / "lockscreen" / "PasswordSync.qml"
+            if stock.is_file():
+                shutil.copy2(stock, lock_dst / name)
 
     # Apply install-time settings on top of shipped PinAuthUiSettings.qml
     _write_ui_settings(
