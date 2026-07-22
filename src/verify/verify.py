@@ -29,6 +29,15 @@ MAX_PIN_BYTES = 256
 MAX_RECORD_BYTES = 4096
 
 
+def privileged_context_ok() -> bool:
+    """Accept authentication only through the fixed setuid helper."""
+    return (
+        os.getuid() == 0
+        and os.geteuid() == 0
+        and os.environ.get("PINAUTH_PRIVILEGED_HELPER") == "1"
+    )
+
+
 def fail(msg: str = "", code: int = 1) -> int:
     if msg and os.geteuid() != 0 and os.environ.get("PINAUTH_DEBUG"):
         print(msg, file=sys.stderr)
@@ -46,6 +55,9 @@ def read_pin() -> str:
 
 
 def main() -> int:
+    if not privileged_context_ok():
+        return fail("privileged helper required", 1)
+
     cfg = load_config()
     user = os.environ.get("PAM_USER") or os.environ.get("USER") or ""
     try:

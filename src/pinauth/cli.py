@@ -781,11 +781,68 @@ def cmd_doctor(user: str) -> int:
     else:
         info("Could not determine disk encryption status (try: sudo pinauth doctor)")
 
-    pam_so = Path("/usr/lib/security/pam_pinauth.so")
-    if pam_so.is_file() or Path("/lib/security/pam_pinauth.so").is_file():
-        ok("pam_pinauth.so installed")
+    helper = VERIFY_PATH.with_name("verify-helper")
+    try:
+        helper_stat = helper.lstat()
+        helper_mode = stat.S_IMODE(helper_stat.st_mode)
+        if (
+            stat.S_ISREG(helper_stat.st_mode)
+            and not stat.S_ISLNK(helper_stat.st_mode)
+            and helper_stat.st_uid == 0
+            and helper_mode == 0o4755
+        ):
+            ok("Privileged wake-unlock helper is root-owned mode 4755")
+        else:
+            warn(
+                f"{helper} must be a root-owned regular file with mode 4755 "
+                f"(found uid={helper_stat.st_uid}, mode={oct(helper_mode)})"
+            )
+    except OSError:
+        warn(f"Privileged wake-unlock helper missing: {helper}; reinstall pinauth")
+
+    try:
+        verify_stat = VERIFY_PATH.lstat()
+        if (
+            not stat.S_ISREG(verify_stat.st_mode)
+            or stat.S_ISLNK(verify_stat.st_mode)
+            or verify_stat.st_uid != 0
+            or stat.S_IMODE(verify_stat.st_mode) & 0o022
+        ):
+            warn(f"{VERIFY_PATH} must be root-owned and not group/world writable")
+        else:
+            ok("Verifier ownership and permissions look safe")
+    except OSError:
+        warn(f"Verifier missing: {VERIFY_PATH}")
+
+    pam_candidates = (
+        Path("/usr/lib/security/pam_pinauth.so"),
+        Path("/lib/security/pam_pinauth.so"),
+    )
+    pam_so = next((path for path in pam_candidates if path.is_file()), None)
+    if pam_so is not None:
+        try:
+            if b"verify-helper" in pam_so.read_bytes():
+                ok("pam_pinauth.so uses the privileged wake-unlock helper")
+            else:
+                warn(f"{pam_so} is a stale module that does not use verify-helper; reinstall")
+        except OSError:
+            warn(f"Could not inspect {pam_so}")
     else:
         warn("pam_pinauth.so not found under /usr/lib/security")
+
+    legacy = [
+        path
+        for path in (
+            Path("/usr/local/lib/pinauth/verify"),
+            Path("/usr/local/sbin/pinauth"),
+        )
+        if path.exists()
+    ]
+    if legacy:
+        warn(
+            "Legacy /usr/local prototype files can conflict with this install: "
+            + ", ".join(str(path) for path in legacy)
+        )
 
     # Desktop UX
     try:

@@ -2,10 +2,10 @@
 pkgbase=pinauth
 pkgname=(pinauth)
 pkgver=0.2.0
-pkgrel=1
-pkgdesc='Aura PIN Unlock — local screen PIN for Linux desktops (login/lock) with a simple GUI'
+pkgrel=2
+pkgdesc='Aura PIN Unlock: local screen PIN for Linux desktops (login/lock) with a simple GUI'
 arch=(x86_64)
-url='https://github.com/example/pinauth'
+url='https://github.com/Melordes/aura-PIN-Unlock'
 license=(GPL-2.0-or-later)
 depends=(
   pam

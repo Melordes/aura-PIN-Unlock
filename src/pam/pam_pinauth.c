@@ -1,5 +1,5 @@
 /*
- * pam_pinauth.so — prompt for PIN (or reuse authtok) and verify via pinauth-verify.
+ * pam_pinauth.so: prompt for PIN (or reuse authtok) and invoke the verifier helper.
  *
  * Module args:
  *   prompt=PIN:     conversation prompt
@@ -20,8 +20,8 @@
 #include <sys/wait.h>
 #include <syslog.h>
 
-#ifndef PINAUTH_VERIFY
-#define PINAUTH_VERIFY "/usr/lib/pinauth/verify"
+#ifndef PINAUTH_HELPER
+#define PINAUTH_HELPER "/usr/lib/pinauth/verify-helper"
 #endif
 
 #define MAX_PIN_BYTES 256
@@ -77,7 +77,7 @@ static int run_verify(pam_handle_t *pamh, const char *user, const char *pin,
         setenv("PAM_USER", user, 1);
         setenv("PATH", "/usr/bin:/bin", 1);
         setenv("LANG", "C.UTF-8", 1);
-        execl(PINAUTH_VERIFY, PINAUTH_VERIFY, (char *)NULL);
+        execl(PINAUTH_HELPER, PINAUTH_HELPER, (char *)NULL);
         _exit(127);
     }
 

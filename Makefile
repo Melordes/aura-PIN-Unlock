@@ -27,13 +27,15 @@ CC      ?= gcc
 CFLAGS  ?= -O2 -fPIC -Wall -Wextra -D_GNU_SOURCE
 LDFLAGS ?= -shared
 PAMLIBS := -lpam
+HELPER_CFLAGS ?= -O2 -Wall -Wextra -D_GNU_SOURCE -fPIE -fstack-protector-strong -D_FORTIFY_SOURCE=2
+HELPER_LDFLAGS ?= -pie -Wl,-z,relro,-z,now
 
 VERSION := 0.2.0
 INSTALL_CHECK_STAGE ?= /tmp/pinauth-install-check
 
 .PHONY: all clean test install uninstall install-check version
 
-all: build/pam_pinauth.so
+all: build/pam_pinauth.so build/pinauth-verify-helper
 
 version:
 	@echo $(VERSION)
@@ -43,8 +45,13 @@ test:
 
 build/pam_pinauth.so: src/pam/pam_pinauth.c
 	mkdir -p build
-	$(CC) $(CFLAGS) -DPINAUTH_VERIFY=\"$(LIBDIR_ABS)/pinauth/verify\" \
+	$(CC) $(CFLAGS) -DPINAUTH_HELPER=\"$(LIBDIR_ABS)/pinauth/verify-helper\" \
 		$< -o $@ $(LDFLAGS) $(PAMLIBS)
+
+build/pinauth-verify-helper: src/helper/pinauth_verify_helper.c
+	mkdir -p build
+	$(CC) $(HELPER_CFLAGS) -DPINAUTH_VERIFY=\"$(LIBDIR_ABS)/pinauth/verify\" \
+		$< -o $@ $(HELPER_LDFLAGS)
 
 clean:
 	rm -rf build
@@ -85,6 +92,8 @@ install: all
 
 	# Verifier + PAM module + helpers
 	install -m 755 src/verify/verify.py $(DESTDIR)$(LIBDIR)/pinauth/verify
+	install -m 4755 build/pinauth-verify-helper \
+		$(DESTDIR)$(LIBDIR)/pinauth/verify-helper
 	install -m 755 build/pam_pinauth.so $(DESTDIR)$(SECURITYDIR)/pam_pinauth.so
 	install -m 755 scripts/pinauth-lock-on-login.sh \
 		$(DESTDIR)$(LIBDIR)/pinauth/pinauth-lock-on-login.sh
@@ -145,6 +154,7 @@ install: all
 	@echo "    pinauth      → $(DESTDIR)$(BINDIR)/pinauth"
 	@echo "    pinauth-gui  → $(DESTDIR)$(BINDIR)/pinauth-gui"
 	@echo "    PAM module   → $(DESTDIR)$(SECURITYDIR)/pam_pinauth.so"
+	@echo "    PIN helper   → $(DESTDIR)$(LIBDIR)/pinauth/verify-helper (root 4755)"
 	@echo "    Config       → $(DESTDIR)$(SYSCONFDIR)/config"
 	@echo "    PIN unlock is NOT enabled until the user turns it on in the app."
 
@@ -178,6 +188,13 @@ install-check: all
 	test -x "$(INSTALL_CHECK_STAGE)/usr/bin/pinauth-gui"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/security/pam_pinauth.so"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/verify"
+	test -u "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/verify-helper"
+	test -x "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/verify-helper"
+	test "$$(stat -c '%a' "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/verify-helper")" = 4755
+	strings "$(INSTALL_CHECK_STAGE)/usr/lib/security/pam_pinauth.so" | \
+		grep -q '/usr/lib/pinauth/verify-helper'
+	grep -q 'pam_pinauth.so' "$(INSTALL_CHECK_STAGE)/usr/share/pinauth/pam.d/kde.auth-fragment"
+	grep -q 'pam_pinauth.so' "$(INSTALL_CHECK_STAGE)/usr/share/pinauth/pam.d/plasmalogin.auth-fragment"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/pinauth/cli.py"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/pinauth_gui/app.py"
 	test -f "$(INSTALL_CHECK_STAGE)/usr/lib/pinauth/pinauth_gui/wizard.py"

@@ -2,7 +2,13 @@
 """Security unit tests for pinauth (no root required)."""
 from __future__ import annotations
 
+import getpass
+import importlib.util
+import json
 import os
+import pwd
+import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -27,6 +33,13 @@ from pinauth.common import (  # noqa: E402
     verify_pin_record,
 )
 from pinauth.cli import _pam_service_path  # noqa: E402
+
+VERIFY_SPEC = importlib.util.spec_from_file_location(
+    "pinauth_verify_test", ROOT / "src" / "verify" / "verify.py"
+)
+assert VERIFY_SPEC is not None and VERIFY_SPEC.loader is not None
+VERIFY_MODULE = importlib.util.module_from_spec(VERIFY_SPEC)
+VERIFY_SPEC.loader.exec_module(VERIFY_MODULE)
 
 
 class WeakPinTests(unittest.TestCase):
@@ -135,6 +148,115 @@ class PasswordEqualTests(unittest.TestCase):
         self.assertTrue(pin_equals_password("123456", "123456"))
         self.assertFalse(pin_equals_password("123456", "1234567"))
         self.assertFalse(pin_equals_password("123456", "654321"))
+
+
+class PrivilegedHelperTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        compiler = shutil.which("gcc") or shutil.which("cc")
+        if compiler is None:
+            raise unittest.SkipTest("C compiler not installed")
+
+        cls.tmp = tempfile.TemporaryDirectory()
+        tmp = Path(cls.tmp.name)
+        cls.probe = tmp / "probe.py"
+        cls.probe.write_text(
+            "import json, os\nprint(json.dumps(dict(os.environ), sort_keys=True))\n",
+            encoding="utf-8",
+        )
+        cls.helper = tmp / "verify-helper"
+        subprocess.run(
+            [
+                compiler,
+                "-O2",
+                "-Wall",
+                "-Wextra",
+                "-Werror",
+                "-D_GNU_SOURCE",
+                "-DPINAUTH_TESTING",
+                f'-DPINAUTH_VERIFY="{cls.probe}"',
+                str(ROOT / "src" / "helper" / "pinauth_verify_helper.c"),
+                "-o",
+                str(cls.helper),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        current = pwd.getpwuid(os.getuid()).pw_name
+        cls.target_user = "nobody" if current == "root" else current
+        try:
+            pwd.getpwnam(cls.target_user)
+        except KeyError:
+            cls.target_user = getpass.getuser()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.tmp.cleanup()
+
+    def test_helper_scrubs_untrusted_environment(self):
+        env = {
+            **os.environ,
+            "PAM_USER": self.target_user,
+            "PINAUTH_CONFIG_DIR": "/tmp/attacker-config",
+            "PINAUTH_FAIL_DIR": "/tmp/attacker-fail",
+            "PINAUTH_ALLOW_TEST_OVERRIDES": "1",
+            "PYTHONPATH": "/tmp/attacker-python",
+            "PYTHONINSPECT": "1",
+        }
+        result = subprocess.run(
+            [str(self.helper)],
+            input="847291\n",
+            text=True,
+            capture_output=True,
+            env=env,
+            check=True,
+        )
+        child_env = json.loads(result.stdout)
+        self.assertEqual(child_env["PAM_USER"], self.target_user)
+        self.assertEqual(child_env["PINAUTH_PRIVILEGED_HELPER"], "1")
+        self.assertEqual(child_env["PATH"], "/usr/bin:/bin")
+        for key in (
+            "PINAUTH_CONFIG_DIR",
+            "PINAUTH_FAIL_DIR",
+            "PINAUTH_ALLOW_TEST_OVERRIDES",
+            "PYTHONPATH",
+            "PYTHONINSPECT",
+        ):
+            self.assertNotIn(key, child_env)
+
+    def test_helper_rejects_invalid_user(self):
+        result = subprocess.run(
+            [str(self.helper)],
+            input="847291\n",
+            text=True,
+            capture_output=True,
+            env={**os.environ, "PAM_USER": "../../root"},
+            check=False,
+        )
+        self.assertEqual(result.returncode, 126)
+
+    def test_python_verifier_requires_privileged_helper(self):
+        original_uid = VERIFY_MODULE.os.getuid
+        original_euid = VERIFY_MODULE.os.geteuid
+        original_marker = VERIFY_MODULE.os.environ.get("PINAUTH_PRIVILEGED_HELPER")
+        try:
+            VERIFY_MODULE.os.getuid = lambda: 1000
+            VERIFY_MODULE.os.geteuid = lambda: 1000
+            VERIFY_MODULE.os.environ.pop("PINAUTH_PRIVILEGED_HELPER", None)
+            self.assertFalse(VERIFY_MODULE.privileged_context_ok())
+
+            VERIFY_MODULE.os.getuid = lambda: 0
+            VERIFY_MODULE.os.geteuid = lambda: 0
+            VERIFY_MODULE.os.environ["PINAUTH_PRIVILEGED_HELPER"] = "1"
+            self.assertTrue(VERIFY_MODULE.privileged_context_ok())
+        finally:
+            VERIFY_MODULE.os.getuid = original_uid
+            VERIFY_MODULE.os.geteuid = original_euid
+            if original_marker is None:
+                VERIFY_MODULE.os.environ.pop("PINAUTH_PRIVILEGED_HELPER", None)
+            else:
+                VERIFY_MODULE.os.environ["PINAUTH_PRIVILEGED_HELPER"] = original_marker
 
 
 class LockoutTests(unittest.TestCase):

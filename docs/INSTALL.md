@@ -6,9 +6,7 @@ and press **Turn PIN unlock ON**.
 ## Dependencies (Arch / CachyOS)
 
 ```bash
-sudo pacman -S --needed pam python python-pyqt6 polkit
-# Recommended for stronger PIN storage:
-sudo pacman -S --needed python-argon2-cffi
+sudo pacman -S --needed pam python python-argon2-cffi python-pyqt6 polkit
 ```
 
 ### Admin password dialog (polkit)
@@ -47,7 +45,8 @@ pinauth-gui          # or open “Aura PIN Unlock” from the app menu
 | `/usr/bin/pinauth` | Command-line tool |
 | `/usr/bin/pinauth-gui` | Desktop app |
 | `/usr/lib/security/pam_pinauth.so` | Unlock support |
-| `/usr/lib/pinauth/` | Python code + helpers |
+| `/usr/lib/pinauth/verify-helper` | Minimal privileged launcher for wake unlock |
+| `/usr/lib/pinauth/` | Root-owned verifier, Python code, and helpers |
 | `/usr/share/pinauth/` | Themes, examples |
 | `/usr/share/applications/pinauth-gui.desktop` | App menu entry |
 | `/etc/security/pinauth/config` | Settings (created once) |
@@ -72,16 +71,39 @@ make install-check
 
 ## Old prototype under `/usr/local`
 
-If you previously installed a development copy under `/usr/local`:
+The early prototype installed a verifier under `/usr/local`. That verifier
+cannot safely access the root-protected PIN store when Plasma runs the locker
+as your normal user. This commonly appears as a PIN that works at login but
+fails after sleep.
+
+Migrate without risking a lockout:
 
 ```bash
+# 1. From the current source tree, install the PAM module, verifier, and
+#    root-owned mode-4755 helper together.
+make
+sudo make install
+
+# 2. Keep password fallback enabled while validating the new installation.
+sudo /usr/bin/pinauth config set ALLOW_PASSWORD_FALLBACK=1
+
+# 3. Refresh both Plasma PAM targets and inspect the installation.
+sudo /usr/bin/pinauth enable --target plasma
+sudo /usr/bin/pinauth doctor -u "$USER"
+
+# 4. Lock manually with Meta+L and verify both PIN and account password
+#    before testing suspend and resume.
+
+# 5. Only after the new installation works, remove prototype files.
 sudo rm -f /usr/local/sbin/pinauth
 sudo rm -rf /usr/local/lib/pinauth
-# Keep /etc/security/pinauth — your PIN store lives there
+# Keep /etc/security/pinauth because your PIN store lives there.
+hash -r
 ```
 
 User wrappers in `~/.local/bin/pinauth` and `pinauth-gui` can stay or be removed;
 the system `/usr/bin` copies take priority when `/usr/bin` is first on `PATH`.
+Use `type -a pinauth` if the shell appears to run an older copy.
 
 ## AUR (later)
 

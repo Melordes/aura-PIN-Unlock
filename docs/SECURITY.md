@@ -105,6 +105,25 @@ Default iterations if selected: **600000**.
 
 Verification uses **constant-time** compare (`hmac.compare_digest` / `CRYPTO_memcmp` style).
 
+## Privileged verification boundary
+
+Display managers usually call PAM as root, but Plasma's screen locker calls PAM
+as the logged-in user. PIN hashes and lockout state must remain root-only, so
+`pam_pinauth.so` passes the authentication token to
+`/usr/lib/pinauth/verify-helper`.
+
+The helper is a small root-owned setuid C program. It:
+
+1. Allows a non-root caller to authenticate only its own account.
+2. Rejects root and invalid account names.
+3. Clears the caller-controlled environment and closes inherited file descriptors.
+4. Establishes root IDs and executes only the fixed root-owned verifier.
+5. Starts Python in isolated mode.
+
+`pinauth doctor` checks the helper owner, mode `4755`, verifier permissions, and
+whether the installed PAM module references the helper. Do not make PIN hashes
+or lockout files user-readable as a workaround for wake-unlock failures.
+
 ## Lockout design
 
 Two layers (recommended when enabling):
