@@ -603,19 +603,24 @@ def clear_failures(user: str) -> None:
         _clear_failures_unlocked(user)
 
 
-def _ensure_private_directory(path: Path) -> None:
+def _ensure_directory(path: Path, mode: int) -> None:
+    """Ensure root-owned directory at path with exact mode (no symlinks)."""
     try:
         info = path.lstat()
     except FileNotFoundError:
-        path.mkdir(parents=True, mode=0o700)
+        path.mkdir(parents=True, mode=mode)
         info = path.lstat()
     if (
         not stat.S_ISDIR(info.st_mode)
         or stat.S_ISLNK(info.st_mode)
         or (os.geteuid() == 0 and info.st_uid != 0)
     ):
-        raise PermissionError(f"unsafe private directory: {path}")
-    path.chmod(0o700)
+        raise PermissionError(f"unsafe directory: {path}")
+    path.chmod(mode)
+
+
+def _ensure_private_directory(path: Path) -> None:
+    _ensure_directory(path, 0o700)
 
 
 def ensure_store_dirs() -> None:
@@ -626,8 +631,34 @@ def ensure_store_dirs() -> None:
     if os.geteuid() == 0 and prefix_info.st_uid != 0:
         raise PermissionError(f"config directory is not root-owned: {PREFIX_CONFIG}")
     PREFIX_CONFIG.chmod(0o755)
-    _ensure_private_directory(USERS_DIR)
+    # users/: 0711 so a desktop user can *stat their own* enrollment file
+    # (GUI/status need Enrolled: yes/no). Hash files stay root:root 0600 —
+    # content is never world-readable; only existence for a known name is visible.
+    _ensure_directory(USERS_DIR, 0o711)
     _ensure_private_directory(FAIL_DIR)
+
+
+def user_is_enrolled(user: str) -> bool | None:
+    """
+    Whether a PIN hash exists for user.
+
+    Returns:
+      True / False when the store is searchable, or None when permissions
+      prevent checking (legacy 0700 users/ directory as non-root).
+    """
+    try:
+        name = safe_user_component(user)
+    except ValueError:
+        return False
+    path = USERS_DIR / name
+    try:
+        if not USERS_DIR.is_dir():
+            return False
+        if not os.access(USERS_DIR, os.X_OK):
+            return None
+        return path.is_file()
+    except OSError:
+        return None
 
 
 def check_store_permissions() -> list[str]:
@@ -635,8 +666,16 @@ def check_store_permissions() -> list[str]:
     issues: list[str] = []
     if USERS_DIR.is_dir():
         mode = USERS_DIR.stat().st_mode & 0o777
-        if mode & 0o077:
-            issues.append(f"{USERS_DIR} mode {oct(mode)} is group/world accessible (want 0700)")
+        # 0711 = owner rwx, others can search known names only (no readdir).
+        if mode != 0o711 and mode != 0o700:
+            issues.append(
+                f"{USERS_DIR} mode {oct(mode)} (want 0711 searchable, hash files 0600)"
+            )
+        elif mode == 0o700:
+            issues.append(
+                f"{USERS_DIR} mode 0700 — desktop status cannot see enrollment; "
+                f"run: sudo pinauth harden  (upgrades to 0711)"
+            )
     if FAIL_DIR.is_dir():
         mode = FAIL_DIR.stat().st_mode & 0o777
         if mode & 0o077:
@@ -654,14 +693,16 @@ def check_store_permissions() -> list[str]:
                 issues.append(f"{p} mode {oct(file_mode)} (want 0600)")
             if info.st_uid != 0 and os.geteuid() == 0:
                 issues.append(f"{p} not owned by root")
-    for p in USERS_DIR.glob("*") if USERS_DIR.is_dir() else []:
-        if not p.is_file():
-            continue
-        mode = p.stat().st_mode & 0o777
-        if mode != 0o600:
-            issues.append(f"{p} mode {oct(mode)} (want 0600)")
-        if p.stat().st_uid != 0 and os.geteuid() == 0:
-            issues.append(f"{p} not owned by root")
+    # Listing users/ may fail for non-root (no read bit on 0711); only root checks files.
+    if os.geteuid() == 0 and USERS_DIR.is_dir():
+        for p in USERS_DIR.glob("*"):
+            if not p.is_file():
+                continue
+            mode = p.stat().st_mode & 0o777
+            if mode != 0o600:
+                issues.append(f"{p} mode {oct(mode)} (want 0600)")
+            if p.stat().st_uid != 0:
+                issues.append(f"{p} not owned by root")
     return issues
 
 

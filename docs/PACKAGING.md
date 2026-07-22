@@ -10,7 +10,7 @@
 /usr/share/pinauth/config.example
 /usr/share/doc/pinauth/
 /etc/security/pinauth/config       # created on first install if missing
-/etc/security/pinauth/users/       # root:root 0700; files 0600
+/etc/security/pinauth/users/       # root:root 0711 (searchable); files 0600
 /var/lib/pinauth/faillock/         # root:root 0700
 ```
 

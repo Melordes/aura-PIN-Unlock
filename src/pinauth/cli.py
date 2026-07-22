@@ -21,6 +21,7 @@ from pinauth.common import (
     HARDENING_FLOOR,
     SECURE_DEFAULTS,
     USERS_DIR,
+    user_is_enrolled,
     VERIFY_PATH,
     atomic_write_text,
     argon2_available,
@@ -151,11 +152,13 @@ def _config_keys_set_in_file(path: Path | None = None) -> set[str]:
 
 def cmd_status(user: str) -> int:
     cfg = load_config()
-    path = USERS_DIR / user
-    enrolled = path.is_file()
+    enrolled = user_is_enrolled(user)
     print(f"pinauth {__version__}")
     print(f"User:     {user}")
-    print(f"Enrolled: {'yes' if enrolled else 'no'}")
+    if enrolled is None:
+        print("Enrolled: unknown (need admin, or run: sudo pinauth harden)")
+    else:
+        print(f"Enrolled: {'yes' if enrolled else 'no'}")
     if int(cfg.get("ALLOW_VARIABLE_LENGTH", 0)):
         print(f"Length:   {cfg['PIN_MIN_LENGTH']}–{cfg['PIN_MAX_LENGTH']}")
     else:
@@ -412,12 +415,13 @@ def cmd_harden(
         pass
     # re-chmod
     try:
-        USERS_DIR.chmod(0o700)
+        # 0711: desktop user can detect own enrollment; hashes stay 0600 root-only
+        USERS_DIR.chmod(0o711)
         FAIL_DIR.chmod(0o700)
         for p in USERS_DIR.glob("*"):
             if p.is_file():
                 p.chmod(0o600)
-        print("  [OK]   Store permissions enforced (0700/0600)")
+        print("  [OK]   Store permissions enforced (users 0711, faillock 0700, hashes 0600)")
     except OSError as e:
         print(f"  [WARN] Could not fix permissions: {e}")
 
@@ -675,20 +679,28 @@ def cmd_doctor(user: str) -> int:
     def info(msg: str) -> None:
         print(f"  [INFO] {msg}")
 
-    if (USERS_DIR / user).is_file():
+    enrolled = user_is_enrolled(user)
+    if enrolled is True:
         ok(f"PIN enrolled for {user}")
         try:
             rec = (USERS_DIR / user).read_text(encoding="utf-8").strip()
             if rec.startswith("argon2id"):
                 ok("Hash uses argon2id")
             elif rec.startswith("pbkdf2"):
-                warn("Hash uses pbkdf2_sha256 — run harden + re-enroll for argon2id")
+                warn("Hash uses pbkdf2_sha256 — re-enroll after harden for argon2id (or wait for REHASH_ON_LOGIN)")
                 if record_needs_rehash(rec, cfg):
                     warn("Stored hash params are below current policy (will rehash on next good login if REHASH_ON_LOGIN=1)")
             if int(cfg.get("REHASH_ON_LOGIN", 1)):
                 ok("REHASH_ON_LOGIN enabled (transparent upgrade after unlock)")
         except PermissionError:
-            info("Cannot read hash file (need root for full check)")
+            info("Cannot read hash file (need root for KDF details)")
+        except OSError as e:
+            info(f"Cannot read hash file: {e}")
+    elif enrolled is None:
+        info(
+            f"Cannot check PIN enrollment for {user} without store search access "
+            f"(run: sudo pinauth harden)"
+        )
     else:
         warn(f"No PIN enrolled for {user} — run: sudo pinauth set -u {user}")
 

@@ -30,7 +30,7 @@ PAMLIBS := -lpam
 HELPER_CFLAGS ?= -O2 -Wall -Wextra -D_GNU_SOURCE -fPIE -fstack-protector-strong -D_FORTIFY_SOURCE=2
 HELPER_LDFLAGS ?= -pie -Wl,-z,relro,-z,now
 
-VERSION := 0.2.0
+VERSION := 0.2.1
 INSTALL_CHECK_STAGE ?= /tmp/pinauth-install-check
 
 .PHONY: all clean test install uninstall install-check version
@@ -73,7 +73,8 @@ install: all
 	install -d -m 755 $(DESTDIR)$(APPSDIR)
 	install -d -m 755 $(DESTDIR)$(ICONDIR)
 	install -d -m 755 $(DESTDIR)$(POLKITDIR)
-	install -d -m 700 $(DESTDIR)$(SYSCONFDIR)/users
+	# users 0711: allow desktop status to detect own enrollment; hashes stay 0600
+	install -d -m 711 $(DESTDIR)$(SYSCONFDIR)/users
 	install -d -m 700 $(DESTDIR)$(SYSCONFDIR)/backups
 	install -d -m 700 $(DESTDIR)$(STATEDIR)/faillock
 
@@ -86,7 +87,8 @@ install: all
 		chown root:root "$(LIBDIR_ABS)/pinauth" "$(LIBDIR_ABS)/pinauth/pinauth" \
 			"$(SYSCONFDIR)/users" "$(SYSCONFDIR)/backups" "$(STATEDIR)/faillock"; \
 		chmod 755 "$(LIBDIR_ABS)/pinauth" "$(LIBDIR_ABS)/pinauth/pinauth"; \
-		chmod 700 "$(SYSCONFDIR)/users" "$(SYSCONFDIR)/backups" "$(STATEDIR)/faillock"; \
+		chmod 711 "$(SYSCONFDIR)/users"; \
+		chmod 700 "$(SYSCONFDIR)/backups" "$(STATEDIR)/faillock"; \
 	fi
 
 	# Core Python (CLI)
@@ -171,7 +173,7 @@ install: all
 		$(DESTDIR)$(DOCDIR)/
 
 	# Secure directory modes.
-	chmod 700 $(DESTDIR)$(SYSCONFDIR)/users
+	chmod 711 $(DESTDIR)$(SYSCONFDIR)/users
 	chmod 700 $(DESTDIR)$(SYSCONFDIR)/backups
 	chmod 700 $(DESTDIR)$(STATEDIR)/faillock
 

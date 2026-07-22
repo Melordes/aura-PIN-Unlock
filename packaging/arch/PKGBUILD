@@ -1,8 +1,8 @@
 # Maintainer: pinauth authors
 pkgbase=pinauth
 pkgname=(pinauth)
-pkgver=0.2.0
-pkgrel=2
+pkgver=0.2.1
+pkgrel=1
 pkgdesc='Aura PIN Unlock: local screen PIN for Linux desktops (login/lock) with a simple GUI'
 arch=(x86_64)
 url='https://github.com/Melordes/aura-PIN-Unlock'

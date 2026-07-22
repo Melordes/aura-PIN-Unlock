@@ -17,11 +17,13 @@ This folder is a **portable source package** of Aura PIN Unlock (internal name: 
 ## Quick start (on a new machine)
 ```bash
 cd "aura-pin-unlock"
+# Arch/CachyOS deps (example):
+#   sudo pacman -S --needed pam python python-argon2-cffi python-pyqt6 polkit gcc make
 make
 sudo make install
-# optional: sudo pacman -S python-argon2-cffi
 pinauth-gui
-# Then: Turn PIN unlock ON
+# Then: Turn PIN unlock ON  (install alone never enables PIN unlock)
+# Optional numpad: pinauth plasma install
 ```
 
-See `docs/INSTALL.md`.
+Requires **0.2.1+** for correct wake unlock + lock-screen pad. See `CHANGELOG.md` and `docs/INSTALL.md`.

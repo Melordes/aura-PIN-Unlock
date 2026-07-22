@@ -111,6 +111,8 @@ def _friendly_check(msg: str) -> str:
         (r"boot-keypad:.*", "Optional “PIN right after boot” helper is available."),
         (r"Store permissions look OK", "PIN data files are protected."),
         (r".*mode 0o\d+.*want 0700.*", "Some PIN files should be more private (Fix safety settings can help)."),
+        (r".*mode 0700 — desktop status.*", "Status could not see your PIN yet — Fix safety settings upgrades the store."),
+        (r".*want 0711.*", "PIN store permissions need a small fix (Fix safety settings)."),
     ]
     for pat, rep in replacements:
         if callable(rep):
