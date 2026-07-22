@@ -10,6 +10,7 @@
  */
 
 #include <errno.h>
+#include <dirent.h>
 #include <grp.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -49,10 +50,26 @@ static void close_extra_fds(void)
         return;
 #endif
 
+    DIR *fd_dir = opendir("/proc/self/fd");
+    if (fd_dir != NULL) {
+        int scan_fd = dirfd(fd_dir);
+        struct dirent *entry;
+        while ((entry = readdir(fd_dir)) != NULL) {
+            char *end = NULL;
+            errno = 0;
+            long fd = strtol(entry->d_name, &end, 10);
+            if (errno == 0 && end != entry->d_name && *end == '\0' &&
+                fd > VERIFIER_FD && fd != scan_fd && fd <= INT_MAX)
+                close((int)fd);
+        }
+        closedir(fd_dir);
+        return;
+    }
+
     struct rlimit limit;
     rlim_t max_fd = 65536;
     if (getrlimit(RLIMIT_NOFILE, &limit) == 0)
-        max_fd = limit.rlim_cur;
+        max_fd = limit.rlim_max;
     if (max_fd == RLIM_INFINITY || max_fd > INT_MAX)
         max_fd = INT_MAX;
     for (int fd = VERIFIER_FD + 1; (rlim_t)fd < max_fd; fd++)
